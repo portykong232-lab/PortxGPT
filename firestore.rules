@@ -1,0 +1,294 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        (
+          request.auth.token.email.lower() == 'realporty@proton.me' ||
+          request.auth.token.email.lower() == 'portykong232@gmail.com'
+        );
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isUserActive(uid) {
+      return !exists(/databases/$(database)/documents/users/$(uid)) ||
+        get(/databases/$(database)/documents/users/$(uid)).data.disabled == false;
+    }
+
+    // --- Validation Blueprints (Never call existing() or diff() here) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'disabled', 'createdAt', 'lastActiveAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'disabled', 'plan', 'v10GrantedBy', 'createdAt', 'lastActiveAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['user', 'admin'] &&
+        data.disabled is bool &&
+        (!('plan' in data) || data.plan in ['free', 'v10']) &&
+        (!('v10GrantedBy' in data) || (data.v10GrantedBy is string && data.v10GrantedBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.lastActiveAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['ownerId', 'ownerEmail', 'title', 'messageCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'ownerEmail', 'title', 'messageCount', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 254 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, conversationId) {
+      return data.keys().hasAll(['conversationId', 'ownerId', 'role', 'content', 'createdAt']) &&
+        data.keys().hasOnly(['conversationId', 'ownerId', 'role', 'content', 'createdAt']) &&
+        isValidId(data.conversationId) &&
+        data.conversationId == conversationId &&
+        isValidId(data.ownerId) &&
+        data.role in ['user', 'assistant'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 32000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+          'appName', 'welcomeHeadline', 'welcomeSubtitle', 'announcement',
+          'announcementEnabled', 'systemPrompt', 'starterPrompts', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.keys().hasOnly([
+          'appName', 'welcomeHeadline', 'welcomeSubtitle', 'announcement',
+          'announcementEnabled', 'systemPrompt', 'starterPrompts', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60 &&
+        data.welcomeHeadline is string && data.welcomeHeadline.size() >= 1 && data.welcomeHeadline.size() <= 120 &&
+        data.welcomeSubtitle is string && data.welcomeSubtitle.size() >= 1 && data.welcomeSubtitle.size() <= 240 &&
+        data.announcement is string && data.announcement.size() <= 300 &&
+        data.announcementEnabled is bool &&
+        data.systemPrompt is string && data.systemPrompt.size() >= 1 && data.systemPrompt.size() <= 2000 &&
+        data.starterPrompts is list && data.starterPrompts.size() <= 6 &&
+        (data.starterPrompts.size() == 0 || (data.starterPrompts[0] is string && data.starterPrompts[0].size() >= 1 && data.starterPrompts[0].size() <= 120)) &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().lastActiveAt == request.time &&
+        incoming().disabled == false &&
+        (!('plan' in incoming()) || incoming().plan == 'free' || (incoming().plan == 'v10' && isBootstrapAdmin())) &&
+        (!('v10GrantedBy' in incoming()) || incoming().v10GrantedBy == '' || isBootstrapAdmin()) &&
+        (incoming().role == 'user' || (incoming().role == 'admin' && isBootstrapAdmin()));
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastActiveAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().disabled == existing().disabled &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastActiveAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'disabled', 'plan', 'v10GrantedBy', 'lastActiveAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: /admins/{userId} ---
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isBootstrapAdmin() &&
+        isValidId(userId) &&
+        isValidAdminGrant(incoming(), userId) &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrapAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: /conversations/{conversationId} ---
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() &&
+        isValidId(conversationId) &&
+        (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (isVerified() && existing().ownerId == request.auth.uid)
+      );
+
+      allow create: if isVerified() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().ownerEmail == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isUserActive(request.auth.uid);
+
+      allow update: if isVerified() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().ownerId == request.auth.uid &&
+            isUserActive(request.auth.uid) &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'updatedAt'])
+            )
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(conversationId) &&
+        (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+
+      // --- Subcollection: /conversations/{conversationId}/messages/{messageId} ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          (
+            isAdmin() ||
+            (isVerified() && get(/databases/$(database)/documents/conversations/$(conversationId)).data.ownerId == request.auth.uid)
+          );
+
+        allow list: if isSignedIn() &&
+          isValidId(conversationId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          (
+            isAdmin() ||
+            (isVerified() && get(/databases/$(database)/documents/conversations/$(conversationId)).data.ownerId == request.auth.uid)
+          );
+
+        allow create: if isVerified() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          isValidMessage(incoming(), conversationId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          get(/databases/$(database)/documents/conversations/$(conversationId)).data.ownerId == request.auth.uid &&
+          isUserActive(request.auth.uid) &&
+          getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.updatedAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          (
+            isAdmin() ||
+            (isVerified() && get(/databases/$(database)/documents/conversations/$(conversationId)).data.ownerId == request.auth.uid)
+          );
+      }
+    }
+
+    // --- Collection: /settings/{settingId} ---
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId) && settingId == 'global';
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'global' &&
+        isValidAppSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.uid;
+
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'global' &&
+        isValidAppSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'appName', 'welcomeHeadline', 'welcomeSubtitle', 'announcement',
+          'announcementEnabled', 'systemPrompt', 'starterPrompts', 'updatedAt', 'updatedBy'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

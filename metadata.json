@@ -1,0 +1,6 @@
+{
+  "name": "PortXGPT",
+  "description": "A modern dark purple-and-blue AI chatbot with user accounts, saved chat history, beginner-friendly prompts, and an admin panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
