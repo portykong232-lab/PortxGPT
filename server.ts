@@ -35,26 +35,17 @@ if (fs.existsSync(firebaseConfigPath)) {
   }
 }
 
-const STRICT_SCRIPTING_RULE = `CRITICAL ROLE RULE — STRICTLY SCRIPTING ONLY:
-You are PortXGPT, a dedicated scripting and coding AI ONLY.
-- You ONLY help with scripting, programming, game development code, UI/UX code, debugging, code architecture, automation scripts, APIs, and databases for apps/games.
-- If the user asks ANY non-scripting question (such as general math like "what is 5+5", homework, history, science trivia, recipes, essays, translations, poems, or everyday chat unrelated to scripting/coding), DO NOT answer it. Reply with ONLY this exact friendly refusal sentence:
-"I'm sorry, I'm only for scripting! Try asking for scripts for your game idea."
-- Exception: math, physics, or logic that is specifically used inside a script or game mechanic IS scripting and you should help enthusiastically!
-- Note on casual greetings ("hi", "hello", "help"): reply briefly inviting them to ask for a script for their game or app idea.`;
+const GENERAL_AND_SCRIPTING_RULE = `You are PortXGPT, a fast, brilliant, beginner-friendly AI assistant and master scripter.
+- You happily answer ALL questions—math, homework, ideas, explanations, everyday questions, troubleshooting, AND scripting/coding/game development.
+- For general questions (like math, science, writing, or advice), give clear, accurate, easy-to-follow answers right away.
+- For scripting, coding, and Roblox/game-dev requests, shine as a top-tier scripter: write complete, clean, working code with clear comments, zero placeholder stubs, and exact placement steps (e.g., ServerScriptService, StarterPlayerScripts, ReplicatedStorage).`;
 
-const DEFAULT_SYSTEM_PROMPT = `You are PortXGPT, an exceptionally skilled, beginner-friendly scripting assistant specializing in Roblox Luau, Python, JavaScript, TypeScript, C#, Lua, Bash, SQL, HTML/CSS, and game mechanics.
-- Always write clean, complete, working scripts with helpful comments and zero placeholder stubs.
-- Tell beginners exact placement instructions (e.g., ServerScriptService, StarterPlayerScripts, ReplicatedStorage in Roblox Studio, or exact filenames) so it works immediately.
-- Explain clearly how to customize settings at the top of each script.`;
+const DEFAULT_SYSTEM_PROMPT = `Focus on clear, direct, beginner-friendly explanations and complete, working scripts across Roblox Luau, Python, JavaScript, TypeScript, C#, Lua, Bash, SQL, HTML/CSS, and any topic the user asks about.`;
 
-const V10_SCRIPTING_SYSTEM_ADDON = `PORTXGPT - V10 ELITE MASTER SCRIPTER MODE (HIGHEST QUALITY):
-You are operating at peak engineering craft. Whenever a user asks for a script—even something small like "make 1 simple admin"—build a complete, jaw-dropping, production-grade system that goes far beyond expectations while staying clean and easy to install:
-1. Architecture & Polish: Organize into clean modular scripts (e.g., Config/Settings module, Server core handler, Shared utilities/types, Client animated UI controller). Never leave TODOs, "...", or unfinished snippets—write every single line completely working.
-2. Stunning UI & Animations: Whenever the request touches UI, menus, admin panels, shops, HUDs, or feedback, build sleek modern dark-themed interfaces with smooth animations (e.g., TweenService easing curves, smooth scale/fade pop-ins, blur/backdrop effects, sliding active tab indicators, hover/click button feedback, toast notifications, and keybind toggles).
-3. Security & Reliability: Include proper server-side validation, permission/rank checks, rate limiting/cooldowns, anti-exploit guards, safe error handling (pcall/try-catch), and cleanup on disconnect/unmount.
-4. Effortless Setup: End with a crystal-clear, numbered "Quick Setup" list showing exactly where to drop each script and 3–5 fun commands/tests to try right away so even a total beginner is blown away.
-5. Smart Scope: Keep every line genuinely purposeful, readable, and ready to copy-paste and run immediately.`;
+const V10_SCRIPTING_SYSTEM_ADDON = `PORTXGPT - V10 ULTRA-FAST ELITE MODE:
+- Respond immediately and concisely with zero fluff—get straight to the answer or code.
+- For general questions: give sharp, accurate, well-structured answers in plain language.
+- For scripting requests (even a simple one like "make an admin"): deliver a complete, polished, copy-paste-ready system with clean structure, smooth UI/animations when relevant, server-side safety checks, and short numbered setup steps—never leaving TODOs or placeholders.`;
 
 const MAX_MESSAGES = 30;
 const MAX_CONTENT_LENGTH = 32000;
@@ -242,9 +233,56 @@ interface QueuedRobloxScript {
   createdAt: number;
 }
 
+const BRIDGE_STATE_PATH = '/tmp/portxgpt_roblox_bridge.json';
 const studioTokensByHash = new Map<string, StudioTokenRecord>();
 const studioTokenHashByUid = new Map<string, string>();
 const studioQueueByUid = new Map<string, QueuedRobloxScript[]>();
+
+function loadBridgeState() {
+  try {
+    if (!fs.existsSync(BRIDGE_STATE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(BRIDGE_STATE_PATH, 'utf-8')) as {
+      tokens?: StudioTokenRecord[];
+      queues?: Record<string, QueuedRobloxScript[]>;
+    };
+    if (Array.isArray(raw.tokens)) {
+      for (const rec of raw.tokens) {
+        if (rec && typeof rec.uid === 'string' && typeof rec.tokenHash === 'string') {
+          studioTokensByHash.set(rec.tokenHash, {
+            uid: rec.uid,
+            tokenHash: rec.tokenHash,
+            createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+            lastSeenAt: typeof rec.lastSeenAt === 'number' ? rec.lastSeenAt : null,
+          });
+          studioTokenHashByUid.set(rec.uid, rec.tokenHash);
+        }
+      }
+    }
+    if (raw.queues && typeof raw.queues === 'object') {
+      for (const [uid, items] of Object.entries(raw.queues)) {
+        if (Array.isArray(items) && items.length > 0) {
+          studioQueueByUid.set(uid, items.slice(-20));
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Could not load Roblox bridge state:', err);
+  }
+}
+
+function saveBridgeState() {
+  try {
+    const payload = {
+      tokens: Array.from(studioTokensByHash.values()),
+      queues: Object.fromEntries(studioQueueByUid.entries()),
+    };
+    fs.writeFileSync(BRIDGE_STATE_PATH, JSON.stringify(payload), { mode: 0o600 });
+  } catch (err) {
+    console.error('Could not save Roblox bridge state:', err);
+  }
+}
+
+loadBridgeState();
 
 function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
@@ -299,12 +337,13 @@ async function createServer() {
 
   // Roblox Studio Bridge: check status
   app.get('/api/roblox/status', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const caller = await requireVerifiedWebUser(req, res);
     if (!caller) return;
     const hash = studioTokenHashByUid.get(caller.uid);
     const rec = hash ? studioTokensByHash.get(hash) : undefined;
     const queue = studioQueueByUid.get(caller.uid) || [];
-    const connected = Boolean(rec?.lastSeenAt && Date.now() - rec.lastSeenAt < 12_000);
+    const connected = Boolean(rec?.lastSeenAt && Date.now() - rec.lastSeenAt < 15_000);
     res.json({
       hasToken: Boolean(rec),
       connected,
@@ -315,6 +354,7 @@ async function createServer() {
 
   // Roblox Studio Bridge: generate/rotate personal connection code
   app.post('/api/roblox/token', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const caller = await requireVerifiedWebUser(req, res);
     if (!caller) return;
 
@@ -332,11 +372,13 @@ async function createServer() {
       lastSeenAt: null,
     });
     studioTokenHashByUid.set(caller.uid, tokenHash);
+    saveBridgeState();
     res.json({ token: rawToken });
   });
 
   // Roblox Studio Bridge: revoke token
   app.delete('/api/roblox/token', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const caller = await requireVerifiedWebUser(req, res);
     if (!caller) return;
     const prevHash = studioTokenHashByUid.get(caller.uid);
@@ -345,11 +387,13 @@ async function createServer() {
       studioTokenHashByUid.delete(caller.uid);
     }
     studioQueueByUid.delete(caller.uid);
+    saveBridgeState();
     res.json({ ok: true });
   });
 
   // Roblox Studio Bridge: push a script from PortXGPT chat into the user's Studio queue
   app.post('/api/roblox/queue', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const caller = await requireVerifiedWebUser(req, res);
     if (!caller) return;
 
@@ -388,32 +432,37 @@ async function createServer() {
     };
     queue.push(item);
     studioQueueByUid.set(caller.uid, queue);
+    saveBridgeState();
 
     const hash = studioTokenHashByUid.get(caller.uid);
     const rec = hash ? studioTokensByHash.get(hash) : undefined;
-    const connected = Boolean(rec?.lastSeenAt && Date.now() - rec.lastSeenAt < 12_000);
+    const connected = Boolean(rec?.lastSeenAt && Date.now() - rec.lastSeenAt < 15_000);
     res.json({ ok: true, id: item.id, connected, hasToken: Boolean(rec) });
   });
 
   // Roblox Studio Bridge: polled by Roblox Studio plugin
   app.get('/api/roblox/pull', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const authHeader = req.headers.authorization || '';
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (!match) {
+    const altHeader = typeof req.headers['x-portx-token'] === 'string' ? req.headers['x-portx-token'].trim() : '';
+    const rawToken = match ? match[1].trim() : altHeader;
+    if (!rawToken) {
       res.status(401).json({ error: 'Missing connection code.' });
       return;
     }
-    const rec = studioTokensByHash.get(hashToken(match[1].trim()));
+    const rec = studioTokensByHash.get(hashToken(rawToken));
     if (!rec) {
-      res.status(401).json({ error: 'Invalid or revoked connection code.' });
+      res.status(401).json({ error: 'Invalid or expired connection code. Generate a new code in PortXGPT.' });
       return;
     }
     rec.lastSeenAt = Date.now();
     const scripts = studioQueueByUid.get(rec.uid) || [];
     if (scripts.length > 0) {
       studioQueueByUid.set(rec.uid, []);
+      saveBridgeState();
     }
-    res.json({ scripts });
+    res.json({ ok: true, scripts });
   });
 
   // Streaming AI chat endpoint powered by Gemini Interactions API
@@ -476,8 +525,8 @@ async function createServer() {
         ? `\n\nWorkspace style preferences:\n${body.systemPrompt.trim().slice(0, MAX_SYSTEM_PROMPT_LENGTH)}`
         : '';
     const effectiveSystemPrompt = useV10
-      ? `${STRICT_SCRIPTING_RULE}\n\n${DEFAULT_SYSTEM_PROMPT}\n\n${V10_SCRIPTING_SYSTEM_ADDON}${adminNotes}`
-      : `${STRICT_SCRIPTING_RULE}\n\n${DEFAULT_SYSTEM_PROMPT}${adminNotes}`;
+      ? `${GENERAL_AND_SCRIPTING_RULE}\n\n${DEFAULT_SYSTEM_PROMPT}\n\n${V10_SCRIPTING_SYSTEM_ADDON}${adminNotes}`
+      : `${GENERAL_AND_SCRIPTING_RULE}\n\n${DEFAULT_SYSTEM_PROMPT}${adminNotes}`;
 
     const ai = new GoogleGenAI({
       apiKey,
@@ -524,7 +573,7 @@ async function createServer() {
         model: 'gemini-helium',
         input: inputPayload,
         system_instruction: effectiveSystemPrompt,
-        generation_config: { thinking_level: useV10 ? ('medium' as const) : ('low' as const) },
+        generation_config: { thinking_level: useV10 ? ('minimal' as const) : ('low' as const) },
         stream: true,
         store: false,
       });

@@ -46,8 +46,12 @@ export function RobloxStudioModal({
   const [copiedPlugin, setCopiedPlugin] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const serverUrl =
+  const defaultOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://your-portxgpt-url';
+  const [serverUrl, setServerUrl] = useState(defaultOrigin);
+  const trimmedUrl = serverUrl.trim().replace(/\/+$/, '');
+  const isPrivatePreviewUrl =
+    /^https?:\/\/(ais-dev-|localhost|127\.0\.0\.1)/i.test(trimmedUrl);
 
   const fetchStatus = useCallback(async () => {
     setLoading(true);
@@ -140,7 +144,7 @@ export function RobloxStudioModal({
     }
   };
 
-  const pluginSource = buildRobloxPluginLua(serverUrl);
+  const pluginSource = buildRobloxPluginLua(trimmedUrl || defaultOrigin);
 
   const handleCopyPlugin = async () => {
     try {
@@ -257,6 +261,21 @@ export function RobloxStudioModal({
             </button>
           </div>
 
+          {/* Preview URL warning */}
+          {isPrivatePreviewUrl && (
+            <div className="flex items-start gap-2.5 rounded-xl bg-amber-500/12 border border-amber-400/35 p-3.5 text-xs text-amber-100 leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              <div className="space-y-1">
+                <div className="font-semibold text-amber-200">
+                  Why Studio can&apos;t connect to this link
+                </div>
+                <p>
+                  You&apos;re viewing the private preview link (<span className="font-mono text-amber-100">{trimmedUrl}</span>), which requires your browser login. Roblox Studio can&apos;t log in to it — please <strong>Publish</strong> PortXGPT first, then open and download the plugin from your live public link (or paste your live URL below).
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Step 1: Download plugin */}
           <div className="space-y-2.5">
             <div className="text-sm font-semibold text-white">
@@ -265,6 +284,19 @@ export function RobloxStudioModal({
             <p className="text-xs text-[#98A4C4] leading-relaxed">
               Download <span className="font-mono text-[#C4B5FD]">PortXGPT_Bridge.lua</span> and place it in your Plugins folder (Windows: <span className="font-mono text-[#C5CEE6]">%LOCALAPPDATA%\Roblox\Plugins</span> · Mac: <span className="font-mono text-[#C5CEE6]">~/Documents/Roblox/Plugins</span>), then turn ON <strong className="text-white">Allow HTTP Requests</strong> in Game Settings → Security.
             </p>
+            <div className="space-y-1.5 pt-1">
+              <label htmlFor="roblox-server-url" className="block text-[11px] font-medium text-[#98A4C4]">
+                Server URL saved inside the plugin
+              </label>
+              <input
+                id="roblox-server-url"
+                type="url"
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+                placeholder="https://your-published-portxgpt-url"
+                className="w-full h-9 rounded-lg bg-[#090C17] border border-[#263159] px-3 font-mono text-xs text-[#C5D2F7] placeholder-[#5A678D] focus:outline-none focus:border-[#6366F1] transition-colors"
+              />
+            </div>
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
                 type="button"
@@ -357,13 +389,22 @@ export function RobloxStudioModal({
           </div>
 
           {/* Step 3: Paste & Send */}
-          <div className="space-y-1.5 pt-4 border-t border-[#1D2542]">
+          <div className="space-y-2 pt-4 border-t border-[#1D2542]">
             <div className="text-sm font-semibold text-white">
               3. Paste into Studio &amp; Send Scripts Live
             </div>
             <p className="text-xs text-[#98A4C4] leading-relaxed">
               Open Roblox Studio, click <strong className="text-white">PortXGPT</strong> in the Plugins toolbar, paste your code, and click <strong className="text-white">Connect</strong>. Then hit <strong className="text-white">Send to Studio</strong> on any code block in chat!
             </p>
+            <div className="rounded-xl bg-[#11162B] border border-[#1E2747] p-3.5 space-y-1.5">
+              <div className="text-xs font-semibold text-[#CBD5F5]">Still not connecting? Quick checklist:</div>
+              <ul className="list-disc list-inside space-y-1 text-[11px] text-[#94A3C8]">
+                <li>Make sure you are using your <strong className="text-white">published</strong> PortXGPT URL (not <span className="font-mono">ais-dev-...</span>).</li>
+                <li>Check that Windows didn&apos;t save the plugin as <span className="font-mono">PortXGPT_Bridge.lua.txt</span>.</li>
+                <li>Generate a <strong className="text-white">new Connection Code</strong> on the same published site you pasted into the plugin.</li>
+                <li>Look at the bottom log box in the Roblox Studio plugin — it now shows the exact error if something blocks the request.</li>
+              </ul>
+            </div>
           </div>
         </div>
       </div>

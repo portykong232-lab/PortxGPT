@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, Loader2, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PortXLogo } from './PortXLogo';
+import { InstallAppButton } from './InstallAppButton';
 
 const AUTH_IMAGE = '/src/assets/images/portxgpt_auth_visual_1797714655648.jpg';
 
@@ -158,7 +159,7 @@ export function AuthScreen() {
               Build legendary scripts in seconds.
             </h1>
             <p className="text-[15px] text-[#C5CEE6] leading-relaxed">
-              PortXGPT is a scripting-only AI built for Roblox Luau, game systems, animated UI, and instant Roblox Studio sync.
+              Ask any question or build complete Roblox Luau scripts, animated UI, and game systems with instant Roblox Studio sync.
             </p>
             <div className="pt-4 border-t border-white/10 grid grid-cols-1 gap-3 text-sm text-[#D6DDF0]">
               <p>Connect directly to Roblox Studio with one-click script push</p>
@@ -379,6 +380,10 @@ export function AuthScreen() {
               Back to Sign In
             </button>
           )}
+
+          <div className="pt-2 border-t border-[#181E36]">
+            <InstallAppButton variant="auth" />
+          </div>
         </div>
       </div>
     </div>

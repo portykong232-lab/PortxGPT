@@ -9,6 +9,7 @@ import { ChatView } from './components/ChatView';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
 import { UpgradeModal } from './components/UpgradeModal';
 import { RobloxStudioModal } from './components/RobloxStudioModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { DEFAULT_SETTINGS } from './lib/defaults';
 import {
   appendMessageAtomically,
@@ -596,6 +597,7 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <Workspace />
+        <OfflineIndicator />
       </AuthProvider>
     </ErrorBoundary>
   );

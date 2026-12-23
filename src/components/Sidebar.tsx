@@ -15,6 +15,7 @@ import {
 import type { Conversation } from '../types';
 import { formatRelativeTime } from '../lib/validation';
 import { PortXLogo } from './PortXLogo';
+import { InstallAppButton } from './InstallAppButton';
 
 interface SidebarProps {
   conversations: Conversation[];
@@ -164,6 +165,8 @@ export function Sidebar({
             />
             {studioConnected ? 'Studio Connected' : 'Connect Roblox Studio'}
           </button>
+
+          <InstallAppButton variant="sidebar" onAfterAction={onCloseMobile} />
         </div>
 
         {conversations.length > 0 && (

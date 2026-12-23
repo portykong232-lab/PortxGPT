@@ -770,8 +770,8 @@ export function ChatView({
                   onPaste={handlePaste}
                   placeholder={
                     activeMode === 'v10'
-                      ? 'Ask PORTXGPT - V10 for a script or drop a screenshot...'
-                      : 'Ask for a script for your game idea or drop a screenshot...'
+                      ? 'Ask PORTXGPT - V10 anything or drop a screenshot...'
+                      : 'Ask any question, request a script, or drop a screenshot...'
                   }
                   aria-label="Message PortXGPT"
                   maxLength={32000}
@@ -803,8 +803,8 @@ export function ChatView({
 
           <p className="text-center text-[11px] text-[#667399]">
             {activeMode === 'v10'
-              ? 'PORTXGPT - V10 active · Elite scripting mode · Paste or attach images anytime'
-              : 'Scripting-only AI · Attach or paste screenshots · Press Enter to send'}
+              ? 'PORTXGPT - V10 active · Ultra-fast answers & elite scripting · Paste or attach images anytime'
+              : 'Ask any question or script · Attach or paste screenshots · Press Enter to send'}
           </p>
         </div>
       </div>
